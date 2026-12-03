@@ -12,6 +12,35 @@
 DIR=$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )
 source "$DIR/../utils/colors.sh"
 
+# --- Retry settings for link checks ---
+
+MAX_ATTEMPTS=2     # first try + one retry
+RETRY_DELAY=5      # seconds to wait before the retry
+
+# Checks a download link via wget --spider, retrying once on a non-200/302
+# response before giving up. Leaves the final HTTP code in WGET_LAST_HTTP_RC.
+# Returns 0 if the link validated, 1 otherwise.
+validate_link_with_retry() {
+  local url="$1"
+  local extra_opts="$2"   # e.g. "--timeout=30", or "" if not used
+  local attempt=1
+  while true
+  do
+    WGET_LAST_HTTP_RC=`wget -q -r -U "SAP Download Manager" --max-redirect 1 $extra_opts --server-response --spider --http-user=$S_USER --http-password=$S_PASS --auth-no-challenge $url 2>&1 | grep -e "HTTP/*" | tail -1 | awk  '{print $2}'`
+    if [[ $WGET_LAST_HTTP_RC -eq 200 || $WGET_LAST_HTTP_RC -eq 302 ]]
+    then
+      return 0
+    fi
+    if [[ $attempt -ge $MAX_ATTEMPTS ]]
+    then
+      return 1
+    fi
+    echo -e " ${YELLOW}...attempt $attempt failed (HTTP code: "${WGET_LAST_HTTP_RC}"), retrying in ${RETRY_DELAY}s${NO_COLOR}"
+    sleep $RETRY_DELAY
+    attempt=$((attempt+1))
+  done
+}
+
 # --- INPUT ---
 echo ""
 
@@ -83,12 +112,11 @@ echo -e " ${GREEN}...success!${NO_COLOR}"
 
 echo -n "Validating SAP S-User"
 CHECK_URL="https://softwaredownloads.sap.com/file/0020000001450632021" #SAPEXE_50-80005374.SAR from S/4HANA 2021
-RETURNCODE=`wget -q -r -U "SAP Download Manager" --max-redirect 1 --timeout=30 --server-response --spider --http-user=$S_USER --http-password=$S_PASS --auth-no-challenge $CHECK_URL 2>&1 | grep -e "HTTP/*" | tail -1 | awk  '{print $2}'`
 
-if [[ $RETURNCODE -ne 200 && $RETURNCODE -ne 302 ]]
-then 
+if ! validate_link_with_retry "$CHECK_URL" "--timeout=30"
+then
   echo ""
-  echo -e "${RED}Error:${NO_COLOR} SAP S-User ($S_USER) or password invalid / expired, please verify! (HTTP "${RETURNCODE}")" 
+  echo -e "${RED}Error:${NO_COLOR} SAP S-User ($S_USER) or password invalid / expired, please verify! (HTTP "${WGET_LAST_HTTP_RC}")" 
   exit 1
 fi
 
@@ -291,33 +319,6 @@ then
   echo "Validating download links for $SAP_PRODUCT_ID"
   echo "---------------------------------------------------"
   echo ""
-
-  MAX_ATTEMPTS=2     # first try + one retry
-  RETRY_DELAY=5      # seconds to wait before the retry
-
-  # Checks a download link via wget --spider, retrying once on a non-200/302
-  # response before giving up. Leaves the final HTTP code in WGET_LAST_HTTP_RC.
-  # Returns 0 if the link validated, 1 otherwise.
-  validate_link_with_retry() {
-    local url="$1"
-    local extra_opts="$2"   # e.g. "--timeout=30", or "" if not used
-    local attempt=1
-    while true
-    do
-      WGET_LAST_HTTP_RC=`wget -q -r -U "SAP Download Manager" --max-redirect 1 $extra_opts --server-response --spider --http-user=$S_USER --http-password=$S_PASS --auth-no-challenge $url 2>&1 | grep -e "HTTP/*" | tail -1 | awk  '{print $2}'`
-      if [[ $WGET_LAST_HTTP_RC -eq 200 || $WGET_LAST_HTTP_RC -eq 302 ]]
-      then
-        return 0
-      fi
-      if [[ $attempt -ge $MAX_ATTEMPTS ]]
-      then
-        return 1
-      fi
-      echo -e " ${YELLOW}...attempt $attempt failed (HTTP code: "${WGET_LAST_HTTP_RC}"), retrying in ${RETRY_DELAY}s${NO_COLOR}"
-      sleep $RETRY_DELAY
-      attempt=$((attempt+1))
-    done
-  }
 
   # Technical Foundation
   echo "SAP foundation download links"
